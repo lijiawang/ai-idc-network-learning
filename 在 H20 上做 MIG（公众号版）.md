@@ -1,12 +1,12 @@
-# 在 H20 上做 MIG：把一张卡切成多张互相隔离的 GPU
+# 以 H20 为例做 MIG：把一张卡切成多张互相隔离的 GPU
 
-手头有一块 NVIDIA H20。一张卡大约 96GB 显存，很多推理或调试任务吃不饱和整卡，把卡切成几份互不干扰的实例，会更划算。
+先说结论：MIG 的操作流程是通用的。只要这张卡支持 MIG，都是同一套命令——先看状态，再打开或关闭 MIG 模式，用 `-lgip` / `-lgipp` 查看 profile，按 profile ID 创建 GPU Instance 和 Compute Instance，拆除时先拆 CI、再拆 GI。会跟着型号变化的，是 profile 名称、ID、最多能切几份、每份有多少显存和 SM，以及切换模式后要不要做 GPU reset。Ampere（如 A100、A30）常常要复位或重启才生效；Hopper 及之后通常立即生效。
 
-NVIDIA 把这种切法叫做 MIG（Multi-Instance GPU）。本文先讲清 MIG 是什么，再按这块 H20 上的实际操作，把查看状态、启用 MIG、查看 profile、创建实例、按份拆除、混合切分和恢复整卡走一遍。命令来自实操，输出用截图，不另外编造终端结果。
+本文以一块 NVIDIA H20（96GB 这一档）为例。很多推理或调试任务吃不饱和整卡，把卡切成几份互不干扰的实例，会更划算。下面先讲清 MIG 是什么，再按这张卡上的实际操作，把查看状态、启用 MIG、查看 profile、创建实例、按份拆除、混合切分和恢复整卡走一遍。截图和数字都来自这张卡，不另外编造终端结果。换 A100、H100、H200 或其他规格时，不要套文中这张 profile 表，以自己那张卡上 `nvidia-smi mig -lgip` 的输出为准。
 
 ## 01 什么是 MIG
 
-MIG 从 NVIDIA Ampere 架构的数据中心 GPU 开始提供，Hopper 一代的 H20 也支持。它的作用是：把一块支持 MIG 的物理 GPU，在硬件上划分成多个相互隔离的 GPU 实例。每个实例有自己的计算资源（SM）、显存，以及拷贝引擎、解码器等单元，对上层看起来就像一张更小的 GPU。
+MIG 从 NVIDIA Ampere 架构的数据中心 GPU 开始提供，之后的 Hopper（包括本文用到的 H20）以及更新的产品也支持。它的作用是：把一块支持 MIG 的物理 GPU，在硬件上划分成多个相互隔离的 GPU 实例。每个实例有自己的计算资源（SM）、显存，以及拷贝引擎、解码器等单元，对上层看起来就像一张更小的 GPU。
 
 这和「一张卡上同时跑多个进程」不是一回事。默认情况下，多个 CUDA 进程可以共用整张卡，但它们抢的是同一套 SM、同一条显存带宽和同一块缓存。一个任务把带宽打满，另一个任务就会抖。这种是软隔离。
 
@@ -21,13 +21,13 @@ MIG 是硬隔离。官方的说法是：每个实例的处理器在整条存储�
 
 MIG 更适合单任务吃不饱和整卡、希望在同一张卡上并行跑多个推理或开发任务、或者需要把资源划开给不同用户的场景。大模型训练如果本来就要打满整卡，通常不必切 MIG。
 
-## 02 这块 H20 和它能切成多大
+## 02 以这块 H20 为例：它能切成多大
 
 这次使用的卡，`nvidia-smi` 报名为 NVIDIA H20，总线地址 `00000000:02:00.0`，UUID 为 `GPU-0f0106ee-d921-1812-1176-62c83e804e3c`。驱动和工具版本是 NVIDIA-SMI 570.195.03、Driver Version 570.195.03、CUDA Version 12.8。总显存为 97871MiB，功耗上限 500W，查询时卡温约 29～30°C，空闲功耗约 70W，Persistence Mode 为 Enabled。产品架构查询结果为 Hopper。
 
 官方 MIG 手册把 H20 列为 Hopper / GH100、96GB、最多 7 个实例；H20 启用 MIG 的最低要求是 CUDA 12、驱动 R535（不低于 535.161.07）。这台机器的 570.195.03 / CUDA 12.8 满足该要求。[Supported GPUs](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/latest/supported-gpus.html)　[Getting Started with MIG](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/latest/getting-started-with-mig.html)
 
-注意：H20 还有 141GB 规格，对应的 profile 名称不同。本机总显存是 97871MiB，对应 96GB 这一档。具体能切成哪些大小，不要去套 A100、H100 或 H200 的表，以这张卡上 `nvidia-smi mig -lgip` 的输出为准。后面列出的 profile，和 NVIDIA AI Enterprise 文档里 H20 96GB 的 MIG profile 名称一致：`1g.12gb`、`1g.12gb+me`、`1g.24gb`、`2g.24gb`、`3g.48gb`、`4g.48gb`、`7g.96gb`。[Hopper H20 vGPU Types](https://docs.nvidia.com/ai-enterprise/release-9/latest/infra-software/vgpu/reference/hopper-h20.html)
+后面这张 profile 表只属于这张 H20 96GB，本机总显存是 97871MiB。换其他型号，或者同一型号的不同显存规格，名称都会变：例如 A100 常见 `1g.5gb`，H200 常见 `1g.18gb`；H20 自己还有 141GB 规格，profile 也不一样。具体能切成哪些大小，一律以目标卡上 `nvidia-smi mig -lgip` 的输出为准，不要互相套表。下面列出的名称，和 NVIDIA AI Enterprise 文档里 H20 96GB 的 MIG profile 一致：`1g.12gb`、`1g.12gb+me`、`1g.24gb`、`2g.24gb`、`3g.48gb`、`4g.48gb`、`7g.96gb`。[Hopper H20 vGPU Types](https://docs.nvidia.com/ai-enterprise/release-9/latest/infra-software/vgpu/reference/hopper-h20.html)
 
 本机空闲时列出的 GPU instance profile 如下。Memory 是 profile 给出的 GiB 数，会略小于名称里的 12 / 24 / 48 / 96；P2P 列在本机上全部为 No。
 
@@ -94,7 +94,7 @@ nvidia-smi -i 0 -q | grep -C5 MIG
 
 *图 3：命令返回 `Enabled MIG Mode for GPU 00000000:02:00.0`。紧接着的查询结果是 `Enabled, Enabled`，详细查询里 Current 和 Pending 也都是 Enabled。*
 
-**从 Hopper 开始，启用 MIG 不再需要复位 GPU。** 官方写明：Hopper 及之后的产品，驱动不会在后台尝试复位 GPU，模式可以直接生效。这次实操与之一致：执行 `-mig 1` 后，Current 和 Pending 立刻都变成 Enabled，中间没有重启，也没有执行 `--gpu-reset`。Ampere 一代（A100 / A30）不是这样，常常见到 Pending 已改、Current 还没改，需要复位或重启后才真正生效，不能把那套步骤直接搬到 H20 上。
+**从 Hopper 开始，启用 MIG 不再需要复位 GPU。** 官方写明：Hopper 及之后的产品，驱动不会在后台尝试复位 GPU，模式可以直接生效。这次在 H20 上的实操与之一致：执行 `-mig 1` 后，Current 和 Pending 立刻都变成 Enabled，中间没有重启，也没有执行 `--gpu-reset`。Ampere 一代（A100 / A30）不是这样，常常见到 Pending 已改、Current 还没改，需要复位或重启后才真正生效。换到 Hopper 及之后的卡上，不要再套 Ampere 的复位步骤；反过来，在 A100 / A30 上也不能把 Hopper 这套「立即生效」直接搬过去。
 
 这次操作时卡上没有业务进程。启用或关闭 MIG 会改变 GPU 的工作模式，如果卡上已经有任务，不要在生产环境里直接执行。
 
@@ -235,7 +235,7 @@ nvidia-smi
 
 ## 11 这轮实操里需要记住的几点
 
-1. **Hopper 上启用或关闭 MIG，通常不必复位 GPU。** 这次 `-mig 1` 和 `-mig 0` 都是立即生效。不要把 Ampere 那套「改完要 reset / reboot」的步骤直接套到 H20 上。不过模式切换仍然会改变这张卡的工作方式，截图里全程是 `No running processes found`；卡上已有任务时，不要直接改。
+1. **换型号时，先看架构再决定要不要复位。** Hopper 及之后通常不必复位 GPU，这次在 H20 上 `-mig 1` 和 `-mig 0` 都是立即生效。Ampere 上往往还要 reset 或 reboot，不能把两种步骤互相套用。不过模式切换仍然会改变这张卡的工作方式，截图里全程是 `No running processes found`；卡上已有任务时，不要直接改。
 
 2. **只打开 MIG 模式还不能跑计算。** 必须创建 GI，并在上面创建 CI。拆光实例之后，MIG 模式仍可能保持 Enabled，需要再执行 `-mig 0` 才回到普通整卡。
 
@@ -245,6 +245,6 @@ nvidia-smi
 
 5. **认设备用 MIG UUID，不要只记序号。** `nvidia-smi -L` 给出的 `MIG-...` 才是绑定任务时应该使用的标识。
 
-6. **看 profile 以本机输出为准。** 不要拿 A100 的 `1g.5gb` 或 H200 的 `1g.18gb` 来规划 H20。同一块 H20，96GB 和 141GB 的 profile 也不一样。本机是 97871MiB 这一档，以 `-lgip` / `-lgipp` 为准。
+6. **换其他型号时，步骤照做，profile 以目标卡上的输出为准。** 命令是通用的。不要拿本文 H20 的 `1g.12gb` 去规划 A100 或 H200，也不要拿 A100 的 `1g.5gb`、H200 的 `1g.18gb` 来规划 H20。同一型号不同显存规格也不一样。先在目标卡上跑 `-lgip` / `-lgipp`，再用列出来的 ID 去创建。
 
 7. **这次没有覆盖的部分。** 没有在实例上跑 CUDA 或容器，没有把 `1g.12gb` 建满 7 份，没有使用 `1g.12gb+me`，也没有验证实例之间的 P2P。文中的 P2P 列来自 `nvidia-smi` 输出，全部为 No；官方另有说明，驱动 R570 及之后可能支持同一张卡上 MIG 实例之间的 P2P，本文未实测，不把这一列当成结论。
