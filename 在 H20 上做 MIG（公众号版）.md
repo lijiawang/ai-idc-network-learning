@@ -67,7 +67,13 @@ MIG 更适合单任务吃不饱和整卡、希望在同一张卡上并行跑多�
 
 官方 MIG 手册把 H20 列为 Hopper / GH100、96GB、最多 7 个实例；H20 启用 MIG 的最低要求是 CUDA 12、驱动 R535（不低于 535.161.07）。这台机器的 570.195.03 / CUDA 12.8 满足该要求。[Supported GPUs](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/latest/supported-gpus.html)　[Getting Started with MIG](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/latest/getting-started-with-mig.html)
 
-后面这张 profile 表只属于这张 H20 96GB，本机总显存是 97871MiB。换其他型号，或者同一型号的不同显存规格，名称都会变：例如 A100 常见 `1g.5gb`，H200 常见 `1g.18gb`；H20 自己还有 141GB 规格，profile 也不一样。具体能切成哪些大小，一律以目标卡上 `nvidia-smi mig -lgip` 的输出为准，不要互相套表。下面列出的名称，和 NVIDIA AI Enterprise 文档里 H20 96GB 的 MIG profile 一致：`1g.12gb`、`1g.12gb+me`、`1g.24gb`、`2g.24gb`、`3g.48gb`、`4g.48gb`、`7g.96gb`。[Hopper H20 vGPU Types](https://docs.nvidia.com/ai-enterprise/release-9/latest/infra-software/vgpu/reference/hopper-h20.html)
+既然是硬件级切分，就不能按任意大小随便切，必须按照芯片里预设好的物理边界来划。这些预设规格，在 NVIDIA 文档里叫做 profile，也就是配置模板。
+
+官方的 MIG 概念里，显存切片大约是整卡显存的 1/8，计算切片大约是 1/7，一张卡最多切出 7 个实例。[NVIDIA MIG User Guide：Concepts](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/latest/concepts.html) 这块 H20 96GB 对得上这个结构：大约 8 份 12GB 的显存，计算侧最多 7 份。本机后面看到的 placement 位置轴长度是 8，`1g.12gb` 最多可建 7 个，也和这个结构一致。
+
+所以会看到一个容易算错的地方：7 个 `1g.12gb` 加起来不是 96GB。本机每个是 11.75GiB，7 份一共 82.25GiB，而整卡规格 `7g.96gb` 是 95.12GiB，大约还剩一份 12GB 显存分配不出去。这不是表抄错了。其他型号的份量和名称都不同，比如常见的 A100 80GB 是大约 8 份 10GB 显存、profile 叫 `1g.10gb`，不要把那张表套到这块 H20 上。
+
+后面这张 profile 表只属于这张 H20 96GB，本机总显存是 97871MiB。换其他型号，或者同一型号的不同显存规格，名称都会变：例如 A100 常见 `1g.5gb` 或 `1g.10gb`，H200 常见 `1g.18gb`；H20 自己还有 141GB 规格，profile 也不一样。具体能切成哪些大小，一律以目标卡上 `nvidia-smi mig -lgip` 的输出为准，不要互相套表。下面列出的名称，和 NVIDIA AI Enterprise 文档里 H20 96GB 的 MIG profile 一致：`1g.12gb`、`1g.12gb+me`、`1g.24gb`、`2g.24gb`、`3g.48gb`、`4g.48gb`、`7g.96gb`。[Hopper H20 vGPU Types](https://docs.nvidia.com/ai-enterprise/release-9/latest/infra-software/vgpu/reference/hopper-h20.html)
 
 本机空闲时列出的 GPU instance profile 如下。Memory 是 profile 给出的 GiB 数，会略小于名称里的 12 / 24 / 48 / 96；P2P 列在本机上全部为 No。
 
@@ -83,7 +89,7 @@ MIG 更适合单任务吃不饱和整卡、希望在同一张卡上并行跑多�
 
 有几处需要对着这张表看，不要想当然：
 
-**同是「24GB」或「48GB」，算力并不相同。** `1g.24gb` 是 12 个 SM，`2g.24gb` 是 16 个 SM；`3g.48gb` 是 32 个 SM，`4g.48gb` 是 34 个 SM。选 profile 时，名称里的 `1g` / `2g` / `3g` / `4g` / `7g` 表示切片规格，不能只看显存数字。
+**同是「24GB」或「48GB」，算力并不相同。** 名称 `Xg.Ygb` 里，`Xg` 表示计算切片的份数，`Ygb` 是大约的显存。但在这块 H20 上，计算切片和显存切片不是一对一的：`1g.24gb` 是 1 份计算、大约 24GB 显存（2 份显存切片），`3g.48gb` 是 3 份计算、大约 48GB 显存（4 份显存切片）。所以 `1g.24gb` 是 12 个 SM，`2g.24gb` 是 16 个 SM；`3g.48gb` 是 32 个 SM，`4g.48gb` 是 34 个 SM。选 profile 时，不能只看显存数字，更不能按 A100 那种「1g 就是 1/7 算力、10GB 显存」去换算这块卡。
 
 **小切片的 SM 加起来，到不了整卡的 78。** 例如 `1g.12gb` 最多可建 7 个，每个 8 个 SM，7 份一共 56 个 SM，少于 `7g.96gb` 的 78 个 SM。切得越碎，能用上的计算单元比例越低，这是 MIG 的常见现象，不是这张表抄错了。
 
