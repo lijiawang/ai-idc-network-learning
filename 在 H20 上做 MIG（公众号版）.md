@@ -1,4 +1,4 @@
-# 以 H20 为例做 MIG：把一张卡切成多张互相隔离的 GPU
+# 如何把一张 GPU 切成多张小卡？以 H20 为例讲 MIG
 
 先说结论：MIG 的操作流程是通用的。只要这张卡支持 MIG，都是同一套命令——先看状态，再打开或关闭 MIG 模式，用 `-lgip` / `-lgipp` 查看 profile，按 profile ID 创建 GPU Instance 和 Compute Instance，拆除时先拆 CI、再拆 GI。会跟着型号变化的，是 profile 名称、ID、最多能切几份、每份有多少显存和 SM，以及切换模式后要不要做 GPU reset。Ampere（如 A100、A30）常常要复位或重启才生效；Hopper 及之后通常立即生效。
 
