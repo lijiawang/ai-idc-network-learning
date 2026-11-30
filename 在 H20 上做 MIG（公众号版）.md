@@ -47,7 +47,9 @@ MIG 更适合单任务吃不饱和整卡、希望在同一张卡上并行跑多�
 
 **小切片的 SM 加起来，到不了整卡的 78。** 例如 `1g.12gb` 最多可建 7 个，每个 8 个 SM，7 份一共 56 个 SM，少于 `7g.96gb` 的 78 个 SM。切得越碎，能用上的计算单元比例越低，这是 MIG 的常见现象，不是这张表抄错了。
 
-`+me` 是带 media extension 的 1g 规格，本机只有 1 个名额，OFA 为 1。所有 profile 的 ENC 在本机输出里都是 0，包括整卡规格 `7g.96gb`。
+**`1g.12gb` 和 `1g.12gb+me` 算力和显存一样，差别在媒体扩展。** 名称里的 `1g` 是最小的一份计算切片，`12gb` 是大约 12GB 显存。对着本机这张表看：两者都是 8 个 SM、11.75GiB 显存，CE、DEC、JPEG 都是 1，ENC 都是 0，placement 宽度都是 1。`1g.12gb`（ID 19）最多可建 7 个，是把一张卡切成多份、做互相隔离的计算时最常用的小切片，它的 OFA 为 0。`+me` 是 media extension，也就是媒体扩展。官方说明是，带 `+me` 的 profile 会带上至少一种媒体引擎（NVDEC、NVENC、NVJPG 或 OFA）。在这块 H20 上，普通 `1g.12gb` 已经有 DEC 和 JPEG，`1g.12gb+me`（ID 20）多出来的是 OFA（Optical Flow Accelerator，光流加速器）为 1。整卡 `7g.96gb` 的 OFA 也是 1，说明这张卡上 OFA 只有一份，所以 `+me` 只有 1 个名额。普通训练、推理用 `1g.12gb` 就够了；要用到光流这类媒体能力时，再选 `1g.12gb+me`。这次实操没有创建 `+me` 实例。[Supported MIG Profiles](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/latest/supported-mig-profiles.html)
+
+所有 profile 的 ENC 在本机输出里都是 0，包括整卡规格 `7g.96gb`。
 
 ## 03 先看当前状态
 
