@@ -59,7 +59,7 @@ nvidia-smi
 
 ![图 1：启用 MIG 前的 nvidia-smi](assets/h20-mig/01-nvidia-smi-mig-disabled.png)
 
-*图 1：2026-11-30 14:54:57（机器本地时间），NVIDIA H20，显存 0MiB / 97871MiB，GPU-Util 0%，MIG M. 为 Disabled，没有正在运行的进程。*
+*图 1：NVIDIA H20，显存 0MiB / 97871MiB，GPU-Util 0%，MIG M. 为 Disabled，没有正在运行的进程。*
 
 再确认这张卡的 MIG 当前值和待生效值：
 
@@ -129,7 +129,7 @@ nvidia-smi mig -i 0 -cgi 19,19,19 -C
 
 ![图 6：三个 1g.12gb 实例出现在 MIG devices 列表中](assets/h20-mig/06-nvidia-smi-three-1g-12gb.png)
 
-*图 6：2026-11-30 15:08:07，父 GPU 仍显示为 NVIDIA H20，显存占用 26MiB / 97871MiB，MIG M. 为 On / Enabled，GPU-Util 为 N/A。MIG devices 中有三个设备：GI 7 / 8 / 9，CI 均为 0，MIG Dev 为 0 / 1 / 2，每个实例显存 9MiB / 12032MiB，SM 为 8，共享引擎为 CE 1、ENC 0、DEC 1、OFA 0、JPG 1。*
+*图 6：父 GPU 仍显示为 NVIDIA H20，显存占用 26MiB / 97871MiB，MIG M. 为 On / Enabled，GPU-Util 为 N/A。MIG devices 中有三个设备：GI 7 / 8 / 9，CI 均为 0，MIG Dev 为 0 / 1 / 2，每个实例显存 9MiB / 12032MiB，SM 为 8，共享引擎为 CE 1、ENC 0、DEC 1、OFA 0、JPG 1。*
 
 12032MiB 正好等于 profile 里的 11.75GiB（12032 ÷ 1024＝11.75）。父 GPU 那一行的 97871MiB 还在，但真正给 CUDA 用的已经是下面这些 MIG 设备。MIG 打开且已有实例时，GPU-Util 显示为 N/A，这是正常现象。
 
@@ -146,7 +146,7 @@ nvidia-smi -i 0
 
 ![图 7：拆除 GI 9 后，还剩两个 1g.12gb 实例](assets/h20-mig/07-destroy-gi-9.png)
 
-*图 7：2026-11-30 15:10:03，GI 9 已拆除，MIG devices 中剩下 GI 7 和 GI 8，每个仍是 9MiB / 12032MiB、8 个 SM。父 GPU 显存占用变为 17MiB / 97871MiB，MIG 模式仍为 Enabled。*
+*图 7：GI 9 已拆除，MIG devices 中剩下 GI 7 和 GI 8，每个仍是 9MiB / 12032MiB、8 个 SM。父 GPU 显存占用变为 17MiB / 97871MiB，MIG 模式仍为 Enabled。*
 
 也可以把「拆 CI」和「拆 GI」分成两步，看看中间状态。下面先只拆 GI 8 的 CI 0：
 
@@ -164,7 +164,7 @@ nvidia-smi -i 0
 
 ![图 8：先拆 GI 8 的 CI，再拆 GI 本身](assets/h20-mig/08-destroy-gi-8-ci-then-gi.png)
 
-*图 8：15:10:30 只拆除了 GI 8 的 CI 0 后，`nvidia-smi` 的 MIG devices 里只剩下 GI 7，父 GPU 显存占用为 13MiB / 97871MiB。也就是说，没有 CI 的 GI 不会作为可用 MIG 设备列出来，但它还在，需要再执行 `-dgi` 才能真正释放。15:11:00 拆除 GI 8 后，只剩 GI 7，父 GPU 显存占用变为 9MiB / 97871MiB。*
+*图 8：只拆除了 GI 8 的 CI 0 后，`nvidia-smi` 的 MIG devices 里只剩下 GI 7，父 GPU 显存占用为 13MiB / 97871MiB。也就是说，没有 CI 的 GI 不会作为可用 MIG 设备列出来，但它还在，需要再执行 `-dgi` 才能真正释放。再拆除 GI 8 后，只剩 GI 7，父 GPU 显存占用变为 9MiB / 97871MiB。*
 
 最后把剩下的实例一次性拆掉。不指定 `-gi` / `-ci` 时，`-dci` 和 `-dgi` 会处理这张卡上剩余的 CI 和 GI：
 
@@ -175,7 +175,7 @@ nvidia-smi -i 0
 
 ![图 9：实例全部拆除后，MIG 模式仍然是 Enabled](assets/h20-mig/09-destroy-remaining-instances.png)
 
-*图 9：2026-11-30 15:11:32，GI 7 的 CI 和 GI 均已拆除。MIG devices 显示 No MIG devices found，父 GPU 显存占用回到 0MiB / 97871MiB，但 MIG M. 仍为 On / Enabled，GPU-Util 仍为 N/A。*
+*图 9：GI 7 的 CI 和 GI 均已拆除。MIG devices 显示 No MIG devices found，父 GPU 显存占用回到 0MiB / 97871MiB，但 MIG M. 仍为 On / Enabled，GPU-Util 仍为 N/A。*
 
 **拆光实例，不等于退出 MIG 模式。** 此时卡已经没有可运行的 MIG 设备，也还不是一张普通的整卡 GPU。要恢复整卡，还需要关闭 MIG 模式。
 
@@ -189,7 +189,7 @@ nvidia-smi
 
 ![图 10：关闭 MIG 模式后，H20 恢复为普通整卡](assets/h20-mig/10-disable-mig-mode.png)
 
-*图 10：15:12:21 仍是 MIG Enabled、No MIG devices found。执行 `nvidia-smi -i 0 -mig 0` 后，返回 `Disabled MIG Mode for GPU 00000000:02:00.0`。15:12:36 再次查看，MIG M. 为 0 / Disabled，GPU-Util 恢复为 0%，显存仍是 0MiB / 97871MiB，没有进程。关闭过程同样没有复位或重启。*
+*图 10：关闭前仍是 MIG Enabled、No MIG devices found。执行 `nvidia-smi -i 0 -mig 0` 后，返回 `Disabled MIG Mode for GPU 00000000:02:00.0`。再次查看，MIG M. 为 0 / Disabled，GPU-Util 恢复为 0%，显存仍是 0MiB / 97871MiB，没有进程。关闭过程同样没有复位或重启。*
 
 到这里，第一次均匀切分的往返已经走完：打开、切三份、逐个拆掉、关闭，卡回到普通 H20。
 
@@ -205,7 +205,7 @@ nvidia-smi -L
 
 ![图 11：混合创建 1g.12gb + 1g.24gb + 1g.12gb，并用 nvidia-smi -L 列出 UUID](assets/h20-mig/11-create-mixed-19-15-19.png)
 
-*图 11：2026-11-30 15:16:38。创建结果为 GI 9 = MIG 1g.12gb，GI 3 = MIG 1g.24gb，GI 11 = MIG 1g.12gb，每个 GI 上都有 CI 0。`nvidia-smi` 中三个 MIG 设备分别是：GI 3，9MiB / 24192MiB，SM 12，BAR1 0MiB / 32767MiB；GI 9 和 GI 11 均为 9MiB / 12032MiB，SM 8，BAR1 0MiB / 16383MiB。`nvidia-smi -L` 给出的标识为：物理 GPU `GPU-0f0106ee-d921-1812-1176-62c83e804e3c`；Device 0 为 MIG 1g.24gb，UUID `MIG-03ed8acc-a47e-511d-8492-ada2cce902b8`；Device 1 为 MIG 1g.12gb，UUID `MIG-38e335fe-cbbf-5833-8843-a9554edd484e`；Device 2 为 MIG 1g.12gb，UUID `MIG-d8ef2b25-04ea-502d-85f9-0d2bf63bf354`。*
+*图 11：创建结果为 GI 9 = MIG 1g.12gb，GI 3 = MIG 1g.24gb，GI 11 = MIG 1g.12gb，每个 GI 上都有 CI 0。`nvidia-smi` 中三个 MIG 设备分别是：GI 3，9MiB / 24192MiB，SM 12，BAR1 0MiB / 32767MiB；GI 9 和 GI 11 均为 9MiB / 12032MiB，SM 8，BAR1 0MiB / 16383MiB。`nvidia-smi -L` 给出的标识为：物理 GPU `GPU-0f0106ee-d921-1812-1176-62c83e804e3c`；Device 0 为 MIG 1g.24gb，UUID `MIG-03ed8acc-a47e-511d-8492-ada2cce902b8`；Device 1 为 MIG 1g.12gb，UUID `MIG-38e335fe-cbbf-5833-8843-a9554edd484e`；Device 2 为 MIG 1g.12gb，UUID `MIG-d8ef2b25-04ea-502d-85f9-0d2bf63bf354`。*
 
 24192MiB 对应 profile 中的 23.62GiB（24192 ÷ 1024＝23.625）。这份混合布局的显存大约是 11.75 + 23.62 + 11.75＝47.12GiB，placement 宽度是 1 + 2 + 1＝4，相当于把大约一半的卡切了出来，并没有占满整卡的 8 个位置宽度。
 
@@ -229,7 +229,7 @@ nvidia-smi
 
 ![图 12：拆除全部混合实例并关闭 MIG，恢复整卡](assets/h20-mig/12-destroy-mixed-and-disable-mig.png)
 
-*图 12：先用 `nvidia-smi -L` 确认仍是刚才那三个 MIG 设备，然后 `-dci` 拆除 GI 9、11、3 上的 CI 0，`-dgi` 再拆除这三个 GI。此时 `nvidia-smi -L` 只剩下物理 GPU。接着 `nvidia-smi -i 0 -mig 0` 关闭 MIG。2026-11-30 15:17:38，MIG M. 为 0 / Disabled，显存 0MiB / 97871MiB，GPU-Util 0%，卡恢复为普通 H20。*
+*图 12：先用 `nvidia-smi -L` 确认仍是刚才那三个 MIG 设备，然后 `-dci` 拆除 GI 9、11、3 上的 CI 0，`-dgi` 再拆除这三个 GI。此时 `nvidia-smi -L` 只剩下物理 GPU。接着 `nvidia-smi -i 0 -mig 0` 关闭 MIG。关闭后，MIG M. 为 0 / Disabled，显存 0MiB / 97871MiB，GPU-Util 0%，卡恢复为普通 H20。*
 
 ## 11 这轮实操里需要记住的几点
 
