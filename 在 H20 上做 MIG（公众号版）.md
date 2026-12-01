@@ -1,8 +1,8 @@
 # 如何把一张 GPU 切成多张小卡？以 H20 为例讲 MIG
 
-先说结论：MIG 的操作流程是通用的。只要这张卡支持 MIG，都是同一套命令——先看状态，再打开或关闭 MIG 模式，用 `-lgip` / `-lgipp` 查看 profile，按 profile ID 创建 GPU Instance 和 Compute Instance，拆除时先拆 CI、再拆 GI。会跟着型号变化的，是 profile 名称、ID、最多能切几份、每份有多少显存和 SM，以及切换模式后要不要做 GPU reset。Ampere（如 A100、A30）常常要复位或重启才生效；Hopper 及之后通常立即生效。
+先说结论：MIG 的操作流程是通用的。只要这张卡支持 MIG，都是同一套命令——先看状态，再打开或关闭 MIG 模式，用 `-lgip` / `-lgipp` 查看 profile，按 profile ID 创建 GPU Instance 和 Compute Instance，删除时先删除 CI、再删除 GI。会跟着型号变化的，是 profile 名称、ID、最多能切几份、每份有多少显存和 SM，以及切换模式后要不要做 GPU reset。Ampere（如 A100、A30）常常要复位或重启才生效；Hopper 及之后通常立即生效。
 
-本文以一块 NVIDIA H20（96GB 这一档）为例。下面先说为啥要把一张卡切成多份，再讲清 MIG 是什么，然后按这张卡上的实际操作，把查看状态、启用 MIG、查看 profile、创建实例、按份拆除、混合切分和恢复整卡走一遍。截图和数字都来自这张卡，不另外编造终端结果。换 A100、H100、H200 或其他规格时，不要套文中这张 profile 表，以自己那张卡上 `nvidia-smi mig -lgip` 的输出为准。
+本文以一块 NVIDIA H20（96GB 这一档）为例。下面先说为啥要把一张卡切成多份，再讲清 MIG 是什么，然后按这张卡上的实际操作，把查看状态、启用 MIG、查看 profile、创建实例、按份删除、混合切分和恢复整卡走一遍。截图和数字都来自这张卡，不另外编造终端结果。换 A100、H100、H200 或其他规格时，不要套文中这张 profile 表，以自己那张卡上 `nvidia-smi mig -lgip` 的输出为准。
 
 ## 01 为啥要把一张卡切成多份
 
@@ -183,49 +183,49 @@ nvidia-smi mig -i 0 -cgi 19,19,19 -C
 
 这次只建了 3 个 `1g.12gb`，没有建满最多 7 个。剩下的位置还空着，后面的混合切分会用到另一种组合。
 
-## 08 按实例拆除
+## 08 按实例删除
 
-拆除的顺序是先 CI、后 GI。先拆 GI 9 上的 CI 0，再拆掉这个 GI：
+删除的顺序是先 CI、后 GI。先删除 GI 9 上的 CI 0，再删除这个 GI：
 
 ```bash
 nvidia-smi mig -i 0 -gi 9 -ci 0 -dci && nvidia-smi mig -i 0 -gi 9 -dgi
 nvidia-smi -i 0
 ```
 
-![图 7：拆除 GI 9 后，还剩两个 1g.12gb 实例](assets/h20-mig/07-destroy-gi-9.png)
+![图 7：删除 GI 9 后，还剩两个 1g.12gb 实例](assets/h20-mig/07-destroy-gi-9.png)
 
-*图 7：GI 9 已拆除，MIG devices 中剩下 GI 7 和 GI 8，每个仍是 9MiB / 12032MiB、8 个 SM。父 GPU 显存占用变为 17MiB / 97871MiB，MIG 模式仍为 Enabled。*
+*图 7：GI 9 已删除，MIG devices 中剩下 GI 7 和 GI 8，每个仍是 9MiB / 12032MiB、8 个 SM。父 GPU 显存占用变为 17MiB / 97871MiB，MIG 模式仍为 Enabled。*
 
-也可以把「拆 CI」和「拆 GI」分成两步，看看中间状态。下面先只拆 GI 8 的 CI 0：
+也可以把「删除 CI」和「删除 GI」分成两步，看看中间状态。下面先只删除 GI 8 的 CI 0：
 
 ```bash
 nvidia-smi mig -i 0 -gi 8 -ci 0 -dci
 nvidia-smi -i 0
 ```
 
-然后再拆这个 GI：
+然后再删除这个 GI：
 
 ```bash
 nvidia-smi mig -i 0 -gi 8 -dgi
 nvidia-smi -i 0
 ```
 
-![图 8：先拆 GI 8 的 CI，再拆 GI 本身](assets/h20-mig/08-destroy-gi-8-ci-then-gi.png)
+![图 8：先删除 GI 8 的 CI，再删除 GI 本身](assets/h20-mig/08-destroy-gi-8-ci-then-gi.png)
 
-*图 8：只拆除了 GI 8 的 CI 0 后，`nvidia-smi` 的 MIG devices 里只剩下 GI 7，父 GPU 显存占用为 13MiB / 97871MiB。也就是说，没有 CI 的 GI 不会作为可用 MIG 设备列出来，但它还在，需要再执行 `-dgi` 才能真正释放。再拆除 GI 8 后，只剩 GI 7，父 GPU 显存占用变为 9MiB / 97871MiB。*
+*图 8：只删除了 GI 8 的 CI 0 后，`nvidia-smi` 的 MIG devices 里只剩下 GI 7，父 GPU 显存占用为 13MiB / 97871MiB。也就是说，没有 CI 的 GI 不会作为可用 MIG 设备列出来，但它还在，需要再执行 `-dgi` 才能真正释放。再删除 GI 8 后，只剩 GI 7，父 GPU 显存占用变为 9MiB / 97871MiB。*
 
-最后把剩下的实例一次性拆掉。不指定 `-gi` / `-ci` 时，`-dci` 和 `-dgi` 会处理这张卡上剩余的 CI 和 GI：
+最后把剩下的实例一次性删除。不指定 `-gi` / `-ci` 时，`-dci` 和 `-dgi` 会处理这张卡上剩余的 CI 和 GI：
 
 ```bash
 nvidia-smi mig -i 0 -dci && nvidia-smi mig -i 0 -dgi
 nvidia-smi -i 0
 ```
 
-![图 9：实例全部拆除后，MIG 模式仍然是 Enabled](assets/h20-mig/09-destroy-remaining-instances.png)
+![图 9：实例全部删除后，MIG 模式仍然是 Enabled](assets/h20-mig/09-destroy-remaining-instances.png)
 
-*图 9：GI 7 的 CI 和 GI 均已拆除。MIG devices 显示 No MIG devices found，父 GPU 显存占用回到 0MiB / 97871MiB，但 MIG M. 仍为 On / Enabled，GPU-Util 仍为 N/A。*
+*图 9：GI 7 的 CI 和 GI 均已删除。MIG devices 显示 No MIG devices found，父 GPU 显存占用回到 0MiB / 97871MiB，但 MIG M. 仍为 On / Enabled，GPU-Util 仍为 N/A。*
 
-**拆光实例，不等于退出 MIG 模式。** 此时卡已经没有可运行的 MIG 设备，也还不是一张普通的整卡 GPU。要恢复整卡，还需要关闭 MIG 模式。
+**把实例全部删除，不等于退出 MIG 模式。** 此时卡已经没有可运行的 MIG 设备，也还不是一张普通的整卡 GPU。要恢复整卡，还需要关闭 MIG 模式。
 
 ## 09 关闭 MIG，恢复整卡
 
@@ -239,7 +239,7 @@ nvidia-smi
 
 *图 10：关闭前仍是 MIG Enabled、No MIG devices found。执行 `nvidia-smi -i 0 -mig 0` 后，返回 `Disabled MIG Mode for GPU 00000000:02:00.0`。再次查看，MIG M. 为 0 / Disabled，GPU-Util 恢复为 0%，显存仍是 0MiB / 97871MiB，没有进程。关闭过程同样没有复位或重启。*
 
-到这里，第一次均匀切分的往返已经走完：打开、切三份、逐个拆掉、关闭，卡回到普通 H20。
+到这里，第一次均匀切分的往返已经走完：打开、切三份、逐个删除、关闭，卡回到普通 H20。
 
 ## 10 再做一次混合切分：两份 12GB 加一份 24GB
 
@@ -257,7 +257,7 @@ nvidia-smi -L
 
 24192MiB 对应 profile 中的 23.62GiB（24192 ÷ 1024＝23.625）。这份混合布局的显存大约是 11.75 + 23.62 + 11.75＝47.12GiB，placement 宽度是 1 + 2 + 1＝4，相当于把大约一半的卡切了出来，并没有占满整卡的 8 个位置宽度。
 
-指定实例时，不要依赖 MIG Dev 的序号 0、1、2，这些编号在创建、拆除后可能会变。稳定的做法是使用 `nvidia-smi -L` 给出的 MIG UUID。官方文档中，CUDA 程序或容器通常通过环境变量绑定，例如：
+指定实例时，不要依赖 MIG Dev 的序号 0、1、2，这些编号在创建、删除后可能会变。稳定的做法是使用 `nvidia-smi -L` 给出的 MIG UUID。官方文档中，CUDA 程序或容器通常通过环境变量绑定，例如：
 
 ```bash
 CUDA_VISIBLE_DEVICES=MIG-03ed8acc-a47e-511d-8492-ada2cce902b8
@@ -265,9 +265,9 @@ CUDA_VISIBLE_DEVICES=MIG-03ed8acc-a47e-511d-8492-ada2cce902b8
 
 这次实操只演示到列出 UUID，没有在这些实例上启动 CUDA 任务。
 
-## 11 一次性拆掉混合实例并关闭 MIG
+## 11 一次性删除混合实例并关闭 MIG
 
-混合切分用完后，先拆掉全部 CI 和 GI，再关闭 MIG 模式：
+混合切分用完后，先删除全部 CI 和 GI，再关闭 MIG 模式：
 
 ```bash
 nvidia-smi mig -i 0 -dci && nvidia-smi mig -i 0 -dgi
@@ -275,17 +275,17 @@ nvidia-smi -i 0 -mig 0
 nvidia-smi
 ```
 
-![图 12：拆除全部混合实例并关闭 MIG，恢复整卡](assets/h20-mig/12-destroy-mixed-and-disable-mig.png)
+![图 12：删除全部混合实例并关闭 MIG，恢复整卡](assets/h20-mig/12-destroy-mixed-and-disable-mig.png)
 
-*图 12：先用 `nvidia-smi -L` 确认仍是刚才那三个 MIG 设备，然后 `-dci` 拆除 GI 9、11、3 上的 CI 0，`-dgi` 再拆除这三个 GI。此时 `nvidia-smi -L` 只剩下物理 GPU。接着 `nvidia-smi -i 0 -mig 0` 关闭 MIG。关闭后，MIG M. 为 0 / Disabled，显存 0MiB / 97871MiB，GPU-Util 0%，卡恢复为普通 H20。*
+*图 12：先用 `nvidia-smi -L` 确认仍是刚才那三个 MIG 设备，然后 `-dci` 删除 GI 9、11、3 上的 CI 0，`-dgi` 再删除这三个 GI。此时 `nvidia-smi -L` 只剩下物理 GPU。接着 `nvidia-smi -i 0 -mig 0` 关闭 MIG。关闭后，MIG M. 为 0 / Disabled，显存 0MiB / 97871MiB，GPU-Util 0%，卡恢复为普通 H20。*
 
 ## 12 这轮实操里需要记住的几点
 
 1. **换型号时，先看架构再决定要不要复位。** Hopper 及之后通常不必复位 GPU，这次在 H20 上 `-mig 1` 和 `-mig 0` 都是立即生效。Ampere 上往往还要 reset 或 reboot，不能把两种步骤互相套用。不过模式切换仍然会改变这张卡的工作方式，截图里全程是 `No running processes found`；卡上已有任务时，不要直接改。
 
-2. **只打开 MIG 模式还不能跑计算。** 必须创建 GI，并在上面创建 CI。拆光实例之后，MIG 模式仍可能保持 Enabled，需要再执行 `-mig 0` 才回到普通整卡。
+2. **只打开 MIG 模式还不能跑计算。** 必须创建 GI，并在上面创建 CI。把实例全部删除之后，MIG 模式仍可能保持 Enabled，需要再执行 `-mig 0` 才回到普通整卡。
 
-3. **拆除顺序是先 CI、后 GI。** 只拆掉 CI 时，`nvidia-smi` 可能已经不再列出这个 MIG 设备，但 GI 还在，要用 `-dgi` 才能释放。
+3. **删除顺序是先 CI、后 GI。** 只删除 CI 时，`nvidia-smi` 可能已经不再列出这个 MIG 设备，但 GI 还在，要用 `-dgi` 才能释放。
 
 4. **实例不会在重启后自动保留。** 这是官方说明，这次没有做重启验证。如果希望开机后自动恢复某种切分，需要另外用 `mig-parted` 或启动脚本重新创建，本文没有演示这一步。
 
@@ -297,4 +297,4 @@ nvidia-smi
 
 8. **MIG 只能按预设 profile 切，切不了任意大小。** 第 03 节说过，这块卡不能随便切。实践上记这一条就够：这块 H20 96GB 最小常用的是 `1g.12gb`，一张卡最多 7 个实例。业务就算只需要 2GB 显存，也得占走一份 `1g.12gb`。不能按「我要 13GB 显存、随便百分之十几的算力」去申请。这是硬件边界。
 
-9. **在 Kubernetes 里如果提前把卡静态切好，容易出现规格对不上的碎片。** 假如节点上已经切成 7 个空闲的 `1g.12gb`，来了一个要 `3g.48gb` 的 Pod，整张 96GB 的卡明明都空着，也可能调度不上去。传统做法只能先拆掉现有实例，再按新规格重切。本文只做了单机实操，没有演示集群里的动态重切。
+9. **在 Kubernetes 里如果提前把卡静态切好，容易出现规格对不上的碎片。** 假如节点上已经切成 7 个空闲的 `1g.12gb`，来了一个要 `3g.48gb` 的 Pod，整张 96GB 的卡明明都空着，也可能调度不上去。传统做法只能先删除现有实例，再按新规格重切。本文只做了单机实操，没有演示集群里的动态重切。
