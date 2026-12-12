@@ -2,7 +2,7 @@
 
 跑训练、盯推理，每天敲得最多的命令大概就是 `nvidia-smi`。但满屏参数到底怎么看？很多人只瞄一眼 `GPU-Util: 98%` 就以为算力拉满了——其实很容易看偏。
 
-下面以一台 **8 卡 NVIDIA H20（单卡 96GB HBM3）** 的实拍输出为例，按图中编号 **① 到 ⑪**，从上到下、从左到右顺着捋一遍。
+下面以一台 **8 卡 NVIDIA H20（单卡 96GB HBM3）** 的 `nvidia-smi` 实际输出为例，按图中编号 **① 到 ⑪**，从上到下、从左到右顺着捋一遍。
 
 ![图 1：nvidia-smi 逐项图解（8 卡 NVIDIA H20 示例）](assets/nvidia-smi/nvidia-smi-h20-annotated.jpg)
 
