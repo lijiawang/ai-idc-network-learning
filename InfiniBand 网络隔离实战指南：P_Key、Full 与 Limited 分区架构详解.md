@@ -7,7 +7,7 @@
 但在实际生产运维里，经常会遇到以下隔离诉求：
 
 - **业务拆分**：同一个 IB Fabric 里有 8 台 8 卡 400G GPU 服务器，需要拆成 4+4 两组独立训练，两组之间不能互通；
-- **多租户共享存储**：客户 A（机 1~4）和客户 B（机 5~8）需要同时挂载同一套昂贵的 IB 共享存储（Lustre / GPFS / Weka），但客户之间不能借道存储网互访；
+- **多租户共享存储**：客户 A（机 1–4）和客户 B（机 5–8）需要同时挂载同一套昂贵的 IB 共享存储（Lustre / GPFS / Weka），但客户之间不能借道存储网互访；
 - **故障机临时踢出**：某台服务器出现异常或待下线排查，需要零影响地将其从 IB 平面中隔离出去。
 
 本文将围绕这些高频工程场景，讲透 IB 网络隔离的原理、配置与避坑指南。
@@ -50,7 +50,7 @@
 
 IB 的 P_Key 是一个 **16-bit 十六进制数**（4 位十六进制），由两部分组成：
 
-- **低 15 位（bit 0 ~ 14）**：代表**分区号**（相当于“房间号 / VLAN ID”，可用自定义范围 `0x0001` ~ `0x7ffe`，默认分区为 `0x7fff`）。
+- **低 15 位（bit 0 – 14）**：代表**分区号**（相当于“房间号 / VLAN ID”，可用自定义范围 `0x0001` – `0x7ffe`，默认分区为 `0x7fff`）。
 - **最高 1 位（bit 15，即 `0x8000` 这一位）**：代表**成员权限类型**！
   - 最高位 = **`1`** → **`Full`（完全成员）**
   - 最高位 = **`0`** → **`Limited`（受限成员）**
@@ -90,7 +90,7 @@ IB 的 P_Key 是一个 **16-bit 十六进制数**（4 位十六进制），由�
 #### 误区一：以为 `Full` 和 `Limited` 是机器的唯一全局标签
 **纠正**：`Full` 和 `Limited` 是**机器在“某一个具体分区（房间）”里的身份**。同一台机器可以同时在默认分区 `0x7fff` 里是 `limited`，在自己的业务分区 `0x0001` 里是 `full`。
 
-例如：假设我们只让 **机 1~4** 互通，**机 5~8** 彻底孤立：
+例如：假设我们只让 **机 1–4** 互通，**机 5–8** 彻底孤立：
 - **机 4 手里的钥匙**：`0x7fff`（`7fff` 房间的 **limited**）、`0x8001`（`0001` 房间的 **full**）
 - **机 5 手里的钥匙**：`0x7fff`（`7fff` 房间的 **limited**）
 
@@ -127,7 +127,7 @@ IsolatedGroup=0x0001, ipoib, mtu=5 : 0x8c913a03002bf480=full, 0xf0bc500300a7bbe0
 仅仅是自定义的可读备注标签，不含空格即可。`IsolatedGroup=0x0001`、`GroupA=0x0001`、`TenantA=0x0001` 在交换机和网卡底层的效果 **100% 一模一样**。唯一固定约定的是第一行 **`Default=0x7fff`**（对应默认分区）。
 
 ### 2. P_Key 编号（`=0x0001`）
-指定分区的低 15 位编号，可用范围 `0x0001` ~ `0x7ffe`。成员设为 `=full` 时，网卡中会自动显示为 `0x8001`（置位 `0x8000`）。
+指定分区的低 15 位编号，可用范围 `0x0001` – `0x7ffe`。成员设为 `=full` 时，网卡中会自动显示为 `0x8001`（置位 `0x8000`）。
 
 ### 3. `ipoib` 标志
 告诉 OpenSM **自动为该分区创建 IPoIB 所需的广播/组播组**。
@@ -156,7 +156,7 @@ IsolatedGroup=0x0001, ipoib, mtu=5 : 0x8c913a03002bf480=full, 0xf0bc500300a7bbe0
 
 ## 四、实战案例一：8 台 8 卡 400G NDR 服务器拆分隔离
 
-假设你有一套 8 台 8 卡 400G NDR GPU 服务器（机 1 ~ 机 8）。每台服务器执行 `ibstat | grep -E "CA '|Port GUID"` 会看到 **8 个 Port GUID**（单口卡 8 轨互联），例如机 1 的真实输出如下：
+假设你有一套 8 台 8 卡 400G NDR GPU 服务器（机 1 – 机 8）。每台服务器执行 `ibstat | grep -E "CA '|Port GUID"` 会看到 **8 个 Port GUID**（单口卡 8 轨互联），例如机 1 的真实输出如下：
 
 ```text
 CA 'ib400gp1'
@@ -197,13 +197,13 @@ sminfo
 
 ### 步骤 2：规划分区权限矩阵
 
-#### 情况 A：8 台拆成 4+4（机 1~4 互通、机 5~8 互通，两组彻底隔离）
+#### 情况 A：8 台拆成 4+4（机 1–4 互通、机 5–8 互通，两组彻底隔离）
 
 | 机器 | 默认分区 `0x7fff`（大客厅） | `TenantA` (`0x0001`) | `TenantB` (`0x0002`) |
 | :--- | :---: | :---: | :---: |
 | **SM 管理节点** | **`full`** (`0xffff`) | — | — |
-| **机 1 ~ 机 4**（32 张卡） | **`limited`** (`0x7fff`) | **`full`** (`0x8001`) | ❌ 不在里面 |
-| **机 5 ~ 机 8**（32 张卡） | **`limited`** (`0x7fff`) | ❌ 不在里面 | **`full`** (`0x8002`) |
+| **机 1 – 机 4**（32 张卡） | **`limited`** (`0x7fff`) | **`full`** (`0x8001`) | ❌ 不在里面 |
+| **机 5 – 机 8**（32 张卡） | **`limited`** (`0x7fff`) | ❌ 不在里面 | **`full`** (`0x8002`) |
 
 ```text
 大客厅 0x7fff : SM(full) ← 8 台机器全部 limited（彼此不通，只能向 SM 查路由）
@@ -211,14 +211,14 @@ sminfo
         ┌───────────┴───────────┐
         ▼                       ▼
   TenantA (0x0001)        TenantB (0x0002)
-  机1~机4 (32张卡, full)   机5~机8 (32张卡, full)
-  ✅ 机1~4 内部互通        ✅ 机5~8 内部互通
+  机1–机4 (32张卡, full)   机5–机8 (32张卡, full)
+  ✅ 机1–4 内部互通        ✅ 机5–8 内部互通
         └────── ❌ 两组绝对不通 ──────┘
 ```
 
-#### 情况 B：只让机 1~4 互通，机 5~8 彻底孤立（连 5~8 彼此也不通）
+#### 情况 B：只让机 1–4 互通，机 5–8 彻底孤立（连 5–8 彼此也不通）
 
-直接不建 `TenantB` (`0x0002`) 即可：机 5~8 只留在 `0x7fff`（`limited`）里，既连不上机 1~4，彼此之间也完全不通。
+直接不建 `TenantB` (`0x0002`) 即可：机 5–8 只留在 `0x7fff`（`limited`）里，既连不上机 1–4，彼此之间也完全不通。
 
 ---
 
@@ -227,10 +227,10 @@ sminfo
 为了避免手动抄写 64 个 GUID 出错，可直接在目标服务器上用一行命令自动生成配置行：
 
 ```bash
-# 在机 1~4 上执行，生成 TenantA 的 =full 行
+# 在机 1–4 上执行，生成 TenantA 的 =full 行
 ibstat | awk '/Port GUID:/ {printf "%s=full, ", $3}' | sed 's/^/TenantA=0x0001 : /; s/, $/;\n/'
 
-# 在机 5~8 上执行，生成 TenantB 的 =full 行
+# 在机 5–8 上执行，生成 TenantB 的 =full 行
 ibstat | awk '/Port GUID:/ {printf "%s=full, ", $3}' | sed 's/^/TenantB=0x0002 : /; s/, $/;\n/'
 ```
 
@@ -240,17 +240,17 @@ ibstat | awk '/Port GUID:/ {printf "%s=full, ", $3}' | sed 's/^/TenantB=0x0002 :
 # 1. 收敛默认分区：仅 SM 自身为 full，所有计算节点为 limited
 Default=0x7fff, ipoib : SELF=full, ALL=limited;
 
-# 2. TenantA（0x0001）：机 1~4 的全部 32 个 Port GUID（首行带 ipoib, mtu=5）
+# 2. TenantA（0x0001）：机 1–4 的全部 32 个 Port GUID（首行带 ipoib, mtu=5）
 # 机 1（真实 8 个 GUID 示例）
 TenantA=0x0001, ipoib, mtu=5 : 0x8c913a03002bf480=full, 0xf0bc500300a7bbe0=full, 0xc470bd0300345416=full, 0x8c913a03002bf460=full, 0x2c9d9003004e3c2a=full, 0xc470bd030034aebe=full, 0x8c913a03002bf4f8=full, 0xc470bd030031352a=full;
-# 机 2 ~ 机 4（每台一行，替换为实际 GUID）
+# 机 2 – 机 4（每台一行，替换为实际 GUID）
 TenantA=0x0001 : 0x1111111111110001=full, 0x1111111111110002=full, 0x1111111111110003=full, 0x1111111111110004=full, 0x1111111111110005=full, 0x1111111111110006=full, 0x1111111111110007=full, 0x1111111111110008=full;
 TenantA=0x0001 : 0x2222222222220001=full, 0x2222222222220002=full, 0x2222222222220003=full, 0x2222222222220004=full, 0x2222222222220005=full, 0x2222222222220006=full, 0x2222222222220007=full, 0x2222222222220008=full;
 TenantA=0x0001 : 0x3333333333330001=full, 0x3333333333330002=full, 0x3333333333330003=full, 0x3333333333330004=full, 0x3333333333330005=full, 0x3333333333330006=full, 0x3333333333330007=full, 0x3333333333330008=full;
 
-# 3. TenantB（0x0002）：机 5~8 的全部 32 个 Port GUID（如果只需机 5~8 孤立，删掉此段）
+# 3. TenantB（0x0002）：机 5–8 的全部 32 个 Port GUID（如果只需机 5–8 孤立，删掉此段）
 TenantB=0x0002, ipoib, mtu=5 : 0x4444444444440001=full, 0x4444444444440002=full, 0x4444444444440003=full, 0x4444444444440004=full, 0x4444444444440005=full, 0x4444444444440006=full, 0x4444444444440007=full, 0x4444444444440008=full;
-# 机 6 ~ 机 8 按同样格式各写一行...
+# 机 6 – 机 8 按同样格式各写一行...
 ```
 
 确认 `/etc/opensm/opensm.conf` 中 `no_partition_enforcement` 为 `FALSE`（默认即为 `FALSE`，确保交换机硬件强制拦截非法跨区报文），然后在所有 SM 节点（主备 HA 必须同步）热重载配置：
@@ -307,26 +307,26 @@ ibstat | awk '/Port GUID:/ {printf "%s=limited, ", $3}' | sed 's/^/Storage=0x001
 # 1. 收敛默认分区
 Default=0x7fff, ipoib : SELF=full, ALL=limited;
 
-# 2. 客户 A 训练网（机 1~4 内部互通）
+# 2. 客户 A 训练网（机 1–4 内部互通）
 TenantA=0x0001, ipoib, mtu=5 : 0x8c913a03002bf480=full, 0xf0bc500300a7bbe0=full, 0xc470bd0300345416=full, 0x8c913a03002bf460=full, 0x2c9d9003004e3c2a=full, 0xc470bd030034aebe=full, 0x8c913a03002bf4f8=full, 0xc470bd030031352a=full;
-# 机 2 ~ 机 4 按同格式追加...
+# 机 2 – 机 4 按同格式追加...
 
-# 3. 客户 B 训练网（机 5~8 内部互通）
+# 3. 客户 B 训练网（机 5–8 内部互通）
 TenantB=0x0002, ipoib, mtu=5 : 0x4444444444440001=full, 0x4444444444440002=full, 0x4444444444440003=full, 0x4444444444440004=full, 0x4444444444440005=full, 0x4444444444440006=full, 0x4444444444440007=full, 0x4444444444440008=full;
-# 机 6 ~ 机 8 按同格式追加...
+# 机 6 – 机 8 按同格式追加...
 
 # 4. 共享存储分区（0x0010）：存储节点 =full，客户 A 和客户 B =limited
 # 存储服务器（假设 2 台，每台 2 张 IB 卡）写 =full
 Storage=0x0010, defmember=limited : 0xaaaa000000000001=full, 0xaaaa000000000002=full;
 Storage=0x0010 : 0xaaaa000000000003=full, 0xaaaa000000000004=full;
 
-# 客户 A（机 1~4）：若 8 张卡都连存储就写 8 个；若只用第 1 张卡连存储，就只写那 1 个 GUID
+# 客户 A（机 1–4）：若 8 张卡都连存储就写 8 个；若只用第 1 张卡连存储，就只写那 1 个 GUID
 Storage=0x0010 : 0x8c913a03002bf480=limited, 0xf0bc500300a7bbe0=limited, 0xc470bd0300345416=limited, 0x8c913a03002bf460=limited, 0x2c9d9003004e3c2a=limited, 0xc470bd030034aebe=limited, 0x8c913a03002bf4f8=limited, 0xc470bd030031352a=limited;
-# 机 2 ~ 机 4 按同样格式写 =limited...
+# 机 2 – 机 4 按同样格式写 =limited...
 
-# 客户 B（机 5~8）：同样全部写 =limited
+# 客户 B（机 5–8）：同样全部写 =limited
 Storage=0x0010 : 0x4444444444440001=limited, 0x4444444444440002=limited, 0x4444444444440003=limited, 0x4444444444440004=limited, 0x4444444444440005=limited, 0x4444444444440006=limited, 0x4444444444440007=limited, 0x4444444444440008=limited;
-# 机 6 ~ 机 8 按同样格式写 =limited...
+# 机 6 – 机 8 按同样格式写 =limited...
 ```
 
 重载后，存储服务器网卡看到 `0x8010`（Full），客户 A 与客户 B 网卡看到 `0x0010`（Limited）。
@@ -338,9 +338,9 @@ Storage=0x0010 : 0x4444444444440001=limited, 0x4444444444440002=limited, 0x44444
 给客户 A、客户 B 各自单独划一个存储接入分区（`StorageA=0x0011` 与 `StorageB=0x0012`），让**存储服务器同时作为两个分区的 `full` 成员**，并在存储机上**严格关闭 IP 转发**：
 
 ```text
-                ┌─── StorageA (0x0011, 10.10.11.0/24) ───▶ 客户 A (机1~4, full)
+                ┌─── StorageA (0x0011, 10.10.11.0/24) ───▶ 客户 A (机1–4, full)
 存储服务器 ─────┤                                             (❌ 客户 A/B 硬件级彻底隔离)
-(ip_forward=0)  └─── StorageB (0x0012, 10.10.12.0/24) ───▶ 客户 B (机5~8, full)
+(ip_forward=0)  └─── StorageB (0x0012, 10.10.12.0/24) ───▶ 客户 B (机5–8, full)
 ```
 
 #### 第 1 步：OpenSM `/etc/opensm/partitions.conf`
@@ -350,17 +350,17 @@ Storage=0x0010 : 0x4444444444440001=limited, 0x4444444444440002=limited, 0x44444
 Default=0x7fff, ipoib : SELF=full, ALL=limited;
 
 # 2. 客户 A / B 各自的训练分区（NCCL 多机通信）
-TenantA=0x0001, ipoib, mtu=5 : <机1~4的全部GUID>=full;
-TenantB=0x0002, ipoib, mtu=5 : <机5~8的全部GUID>=full;
+TenantA=0x0001, ipoib, mtu=5 : <机1–4的全部GUID>=full;
+TenantB=0x0002, ipoib, mtu=5 : <机5–8的全部GUID>=full;
 
 # 3. 存储服务器内部互联分区（Lustre MDS↔OSS / GPFS / Weka 后端同步）
 StorageCore=0x0010, ipoib, mtu=5 : <全部存储节点GUID>=full;
 
 # 4. 客户 A 专用存储接入分区（全 full，原生支持 Linux IPoIB）
-StorageA=0x0011, ipoib, mtu=5 : <全部存储节点GUID>=full, <机1~4连存储的GUID>=full;
+StorageA=0x0011, ipoib, mtu=5 : <全部存储节点GUID>=full, <机1–4连存储的GUID>=full;
 
 # 5. 客户 B 专用存储接入分区（全 full，原生支持 Linux IPoIB）
-StorageB=0x0012, ipoib, mtu=5 : <全部存储节点GUID>=full, <机5~8连存储的GUID>=full;
+StorageB=0x0012, ipoib, mtu=5 : <全部存储节点GUID>=full, <机5–8连存储的GUID>=full;
 ```
 
 热重载 OpenSM：`kill -HUP $(pidof opensm)`。
@@ -382,16 +382,16 @@ StorageB=0x0012, ipoib, mtu=5 : <全部存储节点GUID>=full, <机5~8连存储�
   ip addr add 10.10.12.100/24 dev ib0.8012
   ip link set ib0.8012 up
   ```
-- **在客户 A（机 1~4）上**（只起 `ib0.8011`）：
+- **在客户 A（机 1–4）上**（只起 `ib0.8011`）：
   ```bash
   ip link add link ib0 name ib0.8011 type ipoib pkey 0x8011
-  ip addr add 10.10.11.11/24 dev ib0.8011   # 机 1~4 依次配 .11 ~ .14
+  ip addr add 10.10.11.11/24 dev ib0.8011   # 机 1–4 依次配 .11 – .14
   ip link set ib0.8011 up
   ```
-- **在客户 B（机 5~8）上**（只起 `ib0.8012`）：
+- **在客户 B（机 5–8）上**（只起 `ib0.8012`）：
   ```bash
   ip link add link ib0 name ib0.8012 type ipoib pkey 0x8012
-  ip addr add 10.10.12.15/24 dev ib0.8012   # 机 5~8 依次配 .15 ~ .18
+  ip addr add 10.10.12.15/24 dev ib0.8012   # 机 5–8 依次配 .15 – .18
   ip link set ib0.8012 up
   ```
 
@@ -401,14 +401,14 @@ StorageB=0x0012, ipoib, mtu=5 : <全部存储节点GUID>=full, <机5~8连存储�
   ```text
   options lnet networks="o2ib1(ib0.8011),o2ib2(ib0.8012)"
   ```
-- **客户 A（机 1~4）** 仅绑定 `o2ib1` 并挂载专属子目录：
+- **客户 A（机 1–4）** 仅绑定 `o2ib1` 并挂载专属子目录：
   ```text
   options lnet networks="o2ib1(ib0.8011)"
   ```
   ```bash
   mount -t lustre 10.10.11.100@o2ib1:/lustre/tenantA /mnt/data
   ```
-- **客户 B（机 5~8）** 仅绑定 `o2ib2` 并挂载专属子目录：
+- **客户 B（机 5–8）** 仅绑定 `o2ib2` 并挂载专属子目录：
   ```text
   options lnet networks="o2ib2(ib0.8012)"
   ```
@@ -451,7 +451,7 @@ ibportstate <Switch_LID> <Switch_Port> enable
 grep -v '^0x0000$' /sys/class/infiniband/ib400gp*/ports/1/pkeys/*
 ```
 
-确认 `ib400gp1` ~ `ib400gp8` **全部 8 张卡**都看到预期结果：
+确认 `ib400gp1` – `ib400gp8` **全部 8 张卡**都看到预期结果：
 
 ```text
 /sys/class/infiniband/ib400gp1/ports/1/pkeys/0:0x7fff   # 默认分区已降级为 limited
@@ -479,7 +479,7 @@ ib_write_bw -d ib400gp1 --pkey_index=1 <机1管理网IP>
 由于 `pkeys/0` 已降级为 `limited`，业务跑多机训练时需要指定新分区：
 
 ```bash
-# 客户 A（机 1~4）跑 NCCL 训练/压测
+# 客户 A（机 1–4）跑 NCCL 训练/压测
 export NCCL_IB_HCA=ib400gp1,ib400gp2,ib400gp3,ib400gp4,ib400gp5,ib400gp6,ib400gp7,ib400gp8
 export NCCL_IB_PKEY=0x0001   # ⚠️ 必须传低 15 位值 0x0001，不要写 0x8001！
 
@@ -497,7 +497,7 @@ export UCX_IB_PKEY=0x8001    # 按实际 UCX 版本确认写 0x8001 或 0x0001
 | :---: | :--- | :--- | :--- |
 | 1 | 现网正在默认 `0x7fff` 跑训练时直接改 `ALL=limited` | 在途训练任务瞬间断链失败 | 安排维护窗口切换；仅临时踢出故障机时改用交换机端口 `disable` |
 | 2 | 只建新 P_Key，忘了收敛 `0x7fff`（或把 `0x7fff` 彻底删除） | 忘收敛则隔离失效；彻底删除则节点无法查 SA 导致建链异常 | 统一写 `Default=0x7fff, ipoib : SELF=full, ALL=limited;` |
-| 3 | 把 OpenSM 直接装在某台 GPU 业务机（如机 4）上 | `SELF=full` 会赋予机 4 默认分区 `full` 权限，穿透隔离直连机 5~8 | 将 SM 独立部署在管理节点、UFM 服务器或交换机内置 SM 上 |
+| 3 | 把 OpenSM 直接装在某台 GPU 业务机（如机 4）上 | `SELF=full` 会赋予机 4 默认分区 `full` 权限，穿透隔离直连机 5–8 | 将 SM 独立部署在管理节点、UFM 服务器或交换机内置 SM 上 |
 | 4 | 主备 HA OpenSM 只改了主节点配置 | 主备切换后隔离策略瞬间回退失效 | 所有 SM 节点同步修改 `partitions.conf` 并全部 reload |
 | 5 | 8 卡机器漏写个别 Port GUID | 留下跨区逃生通道，或导致 8 轨 NCCL 通信缺轨卡死 | 使用 `ibstat` 脚本文本提取，变更后全量核查 `ib400gp*/ports/1/pkeys/*` |
 | 6 | 给需要跑 Linux IPoIB 的存储客户端配 `limited` | Linux `ib_ipoib` 驱动强制要求 `0x8000` full 位，子接口起不来 | Lustre/GPFS 等依赖 IPoIB 的存储采用“存储跨双 P_Key（全 `full`）+ 关闭 `ip_forward`” |
